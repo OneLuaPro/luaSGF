@@ -401,7 +401,7 @@ describe("luaSGF Legacy API Compatibility", function()
         local result, err = sg.calc(0, 2, 0, 0, input)
         
         assert.is_nil(result)
-        assert.is.equal("Half-window size must be greater than 0.", err)
+        assert.is.equal("half_window must be from 1 to 32", err)
 
         -- Test poly_order >= window_size
         local result2, err2 = sg.calc(2, 10, 0, 0, input)
@@ -410,16 +410,142 @@ describe("luaSGF Legacy API Compatibility", function()
         assert.is_string(err2)
     end)
 
-    it("calc() handles target point validation", function()
-        -- targetPoint must be <= 2*half_window
-        -- hw=5 -> max target=10. We try 11.
-        local result, err = sg.calc(5, 2, 11, 0, input)
-        
-        assert.is_nil(result)
-        assert.is.equal("Target point must be within the filter window.", err)
+    it("calc() refuses a target point other than 0", function()
+        -- The C library does not support it, so it must not be ignored silently
+        for _, target in ipairs({5, 11, -1, 256}) do
+            local result, err = sg.calc(5, 2, target, 0, input)
+
+            assert.is_nil(result)
+            assert.is.equal("target_point must be 0, other values are not supported", err)
+        end
     end)
 
 end)
 
 end)
 
+describe("luaSGF Input Validation", function()
+
+    local signal = {}
+    for i = 1, 80 do signal[i] = math.sin(i / 9) end
+
+    -- Copy of the signal with another value at index 7
+    local function signal_with(value)
+        local t = {}
+        for i = 1, #signal do t[i] = signal[i] end
+        t[7] = value
+        return t
+    end
+
+    local function new_error(cfg)
+        local ok, err = pcall(sg.new, cfg)
+        assert.is_false(ok)
+        return err
+    end
+
+    it("new() refuses integers out of range instead of cutting them to 8 bits", function()
+        for _, hw in ipairs({0, 33, 256 + 5, 5 - 256, -1, math.maxinteger}) do
+            assert.matches("half_window must be from 1 to 32",
+                           new_error({half_window = hw, poly_order = 2}), 1, true)
+        end
+        for _, order in ipairs({-1, 11, 256 + 2, math.mininteger}) do
+            assert.matches("poly_order must be from 0 to 10",
+                           new_error({half_window = 32, poly_order = order}), 1, true)
+        end
+        for _, deriv in ipairs({-1, 5, 256 + 1}) do
+            assert.matches("derivative must be from 0 to 4",
+                           new_error({half_window = 5, poly_order = 5, derivative = deriv}), 1, true)
+        end
+    end)
+
+    it("new() names the reason of invalid combinations", function()
+        assert.matches("poly_order must be less than the window size",
+                       new_error({half_window = 2, poly_order = 5}), 1, true)
+        assert.matches("derivative must not be greater than poly_order",
+                       new_error({half_window = 5, poly_order = 2, derivative = 3}), 1, true)
+    end)
+
+    it("new() names the field with a missing or wrong value", function()
+        assert.matches("half_window must be an integer", new_error({}), 1, true)
+        assert.matches("poly_order must be an integer", new_error({half_window = 5}), 1, true)
+        assert.matches("poly_order must be an integer",
+                       new_error({half_window = 5, poly_order = 2.5}), 1, true)
+        assert.matches("time_step must be a number",
+                       new_error({half_window = 5, poly_order = 2, time_step = {}}), 1, true)
+    end)
+
+    it("new() refuses an unknown boundary mode", function()
+        for _, mode in ipairs({-1, 4, 7, 2^32}) do
+            assert.matches("boundary must be one of",
+                           new_error({half_window = 5, poly_order = 2, boundary = mode}), 1, true)
+        end
+        assert.matches("boundary must be an integer",
+                       new_error({half_window = 5, poly_order = 2, boundary = "reflect"}), 1, true)
+    end)
+
+    it("new() refuses a time step that cannot be used", function()
+        for _, step in ipairs({0, -1, 0/0, math.huge, -math.huge}) do
+            assert.matches("time_step must be a finite number greater than 0",
+                           new_error({half_window = 5, poly_order = 2, time_step = step}), 1, true)
+        end
+        for _, step in ipairs({1e-300, 1e300, 1e-12, 1e12}) do
+            assert.matches("time_step is too small or too large",
+                           new_error({half_window = 5, poly_order = 4, derivative = 4,
+                                      time_step = step}), 1, true)
+        end
+    end)
+
+    it("new() accepts all values at the limits", function()
+        for _, cfg in ipairs({{1, 0, 0}, {1, 2, 2}, {5, 10, 4}, {32, 0, 0}, {32, 10, 4}}) do
+            local filter = sg.new({half_window = cfg[1], poly_order = cfg[2], derivative = cfg[3]})
+            for _, value in ipairs(filter:apply(signal)) do
+                assert.is_true(value == value and math.abs(value) < 10)
+            end
+        end
+    end)
+
+    it("apply() and apply_valid() name the index of a wrong value", function()
+        local filter = sg.new({half_window = 5, poly_order = 2})
+
+        for _, method in ipairs({"apply", "apply_valid"}) do
+            for _, value in ipairs({"x", true, {}}) do
+                local ok, err = pcall(filter[method], filter, signal_with(value))
+                assert.is_false(ok)
+                assert.matches("number expected at index 7 of the input table, got " .. type(value),
+                               err, 1, true)
+            end
+            local ok, err = pcall(filter[method], filter, signal_with(nil))
+            assert.is_false(ok)
+            assert.matches("input table has a hole at index 7", err, 1, true)
+        end
+    end)
+
+    it("calc() returns an error for a wrong value instead of taking it as 0", function()
+        for _, value in ipairs({"x", false}) do
+            local result, err = sg.calc(5, 2, 0, 0, signal_with(value))
+            assert.is_nil(result)
+            assert.is.equal("number expected at index 7 of the input table, got " .. type(value), err)
+        end
+
+        local result, err = sg.calc(5, 2, 0, 0, signal_with(nil))
+        assert.is_nil(result)
+        assert.is.equal("input table has a hole at index 7", err)
+    end)
+
+    it("calc() refuses integers out of range", function()
+        assert.is.same({nil, "half_window must be from 1 to 32"}, {sg.calc(256 + 5, 2, 0, 0, signal)})
+        assert.is.same({nil, "poly_order must be from 0 to 10"}, {sg.calc(32, 12, 0, 0, signal)})
+        assert.is.same({nil, "derivative must be from 0 to 4"}, {sg.calc(5, 5, 0, 257, signal)})
+    end)
+
+    it("The last value of apply() uses only present and past data", function()
+        -- A parabola is reproduced exactly up to the last sample. This replaces
+        -- the target point of calc().
+        local filter = sg.new({half_window = 5, poly_order = 2})
+        local window = {}
+        for i = 1, 11 do window[i] = i * i / 4 end
+
+        assert.near(121 / 4, filter:apply(window)[11], 1e-4)
+    end)
+
+end)

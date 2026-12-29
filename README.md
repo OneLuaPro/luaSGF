@@ -13,15 +13,17 @@ Creates a new filter object. This is the recommended way to use the library as i
 local sgf = require("luaSGF")
 
 local config = {
-    half_window = 5,                -- n: spans 2n+1 points (Max: 32)
-    poly_order = 2,                 -- m: polynomial order (Max: 10)
-    derivative = 0,                 -- d: derivative order (Max: 4)
+    half_window = 5,                -- n: spans 2n+1 points (1 to 32)
+    poly_order = 2,                 -- m: polynomial order (0 to 10, less than 2n+1)
+    derivative = 0,                 -- d: derivative order (0 to 4, not greater than m)
     time_step = 1.0,                -- Δt: for scaling derivatives (Default: 1.0)
     boundary = sgf.BOUNDARY_REFLECT -- boundary mode (Default: POLYNOMIAL)
 }
 
 local filter = sgf.new(config)
 ```
+
+A missing setting or one outside these ranges raises an error that names it.
 
 **Boundary Modes**:
 
@@ -36,10 +38,16 @@ Once a filter object is created via `new()`, the following methods are available
 
 ### `filter:apply(data)`
 
-Applies the filter to the input table. Returns a **new** table of the same length. Boundary regions are handled according to the filter's configuration.
+Applies the filter to the input table. Returns a **new** table of the same length. Boundary regions are handled according to the filter's configuration. A table that is shorter than the window (2n+1 values), has holes or contains values that are not numbers raises an error.
 
 ```lua
 local smoothed = filter:apply({1, 2, 3, 2, 1})
+```
+
+**Real-time data**: With `BOUNDARY_POLYNOMIAL` the last value of the result depends only on present and past data. Apply the filter to the last 2n+1 samples and take the last value:
+
+```lua
+local latest = filter:apply(last_samples)[#last_samples]
 ```
 
 ### `filter:apply_valid(data)`
@@ -64,10 +72,8 @@ For backward compatibility, the module can be called directly or via `.calc()`. 
 - ***halfWindowSize***: Defines the filter window width. Actual filter window has a size of $2\cdot halfWindowSize+1$. Valid range is $1 \le halfWindowSize \le 32$.
 - ***polynomialOrder***: The order of the polynomial used to fit the samples. Valid range is  $0 \le polynomialOrder \le 10$ (must be $$\lt 2 \cdot halfWindowSize + 1$$.)
 - ***derivativeOrder***: The order of the derivative to compute. Valid range is $$0 \le derivativeOrder \le 4$$. The default is 0, which means to filter the data without differentiating.
-- ***targetPoint***: Valid range is $0 \le targetPoint \le 2\cdot halfWindowSize$.
-  - *targetPoint = 0*: The filter smooths data based on both future and past values. This setting is more suited for non-real-time applications where all data points are available.
-  - *targetPoint = halfWindowSize*: The filter smooths data based on only the present and past data, making it suitable for real-time applications or causal filtering.
-- ***rawData***: Table (with "natural" Lua 1-based indexing) containing the numbers to be smoothed.
+- ***targetPoint***: Must be 0, other values return an error. The filter smooths data based on both future and past values. For real-time data see `filter:apply(data)`.
+- ***rawData***: Table (with "natural" Lua 1-based indexing) containing the numbers to be smoothed. Holes and values that are not numbers return an error.
 
 ```Lua
 local sgf = require("luaSGF")
@@ -93,7 +99,7 @@ Displays version info. Example:
 Lua 5.4.8  Copyright (C) 1994-2024 Lua.org, PUC-Rio
 > sgf = require("luaSGF")
 > sgf._VERSION
-luaSGF 2.0
+luaSGF 2.1.0
 ```
 
 ## Further Reading
