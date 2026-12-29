@@ -174,9 +174,15 @@ static void util_push_data(lua_State *L, const float *data, size_t len) {
  * @field BOUNDARY_CONSTANT */
 
 /**
+ * Functions and filter methods.
+ * @section Functions
+ */
+
+/**
  * Creates a new SavgolFilter instance.
  * This constructor initializes the filter with the provided configuration and
- * precomputes the coefficients.
+ * precomputes the coefficients. The calculation uses single precision, about 7
+ * significant digits.
  * @function new
  * @tparam table config Configuration table for the filter.
  * @tparam int config.half_window Half-window size (n), 1 to 32. The total window size is 2n+1.
@@ -185,7 +191,7 @@ static void util_push_data(lua_State *L, const float *data, size_t len) {
  * greater than the polynomial order.
  * @tparam[opt=1.0] float config.time_step Time interval between samples for scaling derivatives,
  * greater than 0.
- * @tparam[opt=SAVGOL_BOUNDARY_POLYNOMIAL] int config.boundary Boundary handling mode.
+ * @tparam[opt=BOUNDARY_POLYNOMIAL] int config.boundary Boundary handling mode.
  * @treturn SavgolFilter A new filter object handle.
  * @raise Error if a setting is missing or not valid.
  * @usage
@@ -270,6 +276,7 @@ static int luaSGF_savgol_destroy(lua_State *L) {
  * @raise Error if the table is shorter than the filter window, contains holes (`nil`)
  * or values that are not numbers, or if memory allocation fails.
  * @usage
+ * local filter = sg.new({half_window = 2, poly_order = 2})
  * local data = {1.1, 2.1, 1.9, 4.2, 3.8}
  * local result = filter:apply(data)
  * assert(#result == #data)
@@ -323,7 +330,8 @@ static int luaSGF_savgol_apply(lua_State *L) {
  * @raise Error if the input table is shorter than the filter window size, contains
  * holes (`nil`) or values that are not numbers, or if memory allocation fails.
  * @usage
- * -- If half_window is 5, the first and last 5 samples are discarded.
+ * -- With half_window = 5 the first and last 5 samples are discarded.
+ * local filter = sg.new({half_window = 5, poly_order = 2})
  * local input = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11} -- length 11
  * local result = filter:apply_valid(input)
  * print(#result) -- Output: 1
@@ -386,10 +394,11 @@ static int luaSGF_savgol_apply_valid(lua_State *L) {
  * @usage
  * local sg = require("luaSGF")
  * -- Using the explicit function:
- * local result, err = sg.calc(5, 2, 0, 0, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})
+ * local data = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+ * local result, err = sg.calc(5, 2, 0, 0, data)
  * 
  * -- Using the functional style (shorthand):
- * local result, err = sg(5, 2, 0, 0, my_data_table)
+ * local result, err = sg(5, 2, 0, 0, data)
  */
 static int luaSGF_calc(lua_State *L) {
   /* 

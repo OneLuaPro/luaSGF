@@ -351,9 +351,6 @@ describe("SavgolFilter Noise Reduction", function()
         
         -- Verify that the filtered signal is closer to the true sine wave
         assert.is_true(output_rms < input_rms)
-        
-        -- Optional: print the improvement for information
-        print(string.format("\nRMS Error - Input: %.4f, Output: %.4f", input_rms, output_rms))
     end)
 
 end)
